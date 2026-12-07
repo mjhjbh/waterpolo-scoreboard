@@ -1,0 +1,131 @@
+{
+ "version": "example-1",
+ "teams": {
+  "Example Reds": {
+   "1": {
+    "name": "Red Player 1",
+    "active": true
+   },
+   "2": {
+    "name": "Red Player 2",
+    "active": true
+   },
+   "3": {
+    "name": "Red Player 3",
+    "active": true
+   },
+   "4": {
+    "name": "Red Player 4",
+    "active": true
+   },
+   "5": {
+    "name": "Red Player 5",
+    "active": true
+   },
+   "6": {
+    "name": "Red Player 6",
+    "active": true
+   },
+   "7": {
+    "name": "Red Player 7",
+    "active": true
+   },
+   "8": {
+    "name": "Red Player 8",
+    "active": true
+   },
+   "9": {
+    "name": "Red Player 9",
+    "active": true
+   },
+   "10": {
+    "name": "Red Player 10",
+    "active": true
+   },
+   "11": {
+    "name": "Red Player 11",
+    "active": true
+   },
+   "12": {
+    "name": "Red Player 12",
+    "active": true
+   },
+   "13": {
+    "name": "Red Player 13",
+    "active": true
+   },
+   "14": {
+    "name": "",
+    "active": false
+   },
+   "reserves": [
+    {
+     "name": "Reserve One"
+    }
+   ]
+  },
+  "Example Blues": {
+   "1": {
+    "name": "Blue Player 1",
+    "active": true
+   },
+   "2": {
+    "name": "Blue Player 2",
+    "active": true
+   },
+   "3": {
+    "name": "Blue Player 3",
+    "active": true
+   },
+   "4": {
+    "name": "Blue Player 4",
+    "active": true
+   },
+   "5": {
+    "name": "Blue Player 5",
+    "active": true
+   },
+   "6": {
+    "name": "Blue Player 6",
+    "active": true
+   },
+   "7": {
+    "name": "Blue Player 7",
+    "active": true
+   },
+   "8": {
+    "name": "Blue Player 8",
+    "active": true
+   },
+   "9": {
+    "name": "Blue Player 9",
+    "active": true
+   },
+   "10": {
+    "name": "Blue Player 10",
+    "active": true
+   },
+   "11": {
+    "name": "Blue Player 11",
+    "active": true
+   },
+   "12": {
+    "name": "Blue Player 12",
+    "active": true
+   },
+   "13": {
+    "name": "Blue Player 13",
+    "active": true
+   },
+   "14": {
+    "name": "",
+    "active": false
+   },
+   "reserves": [
+    {
+     "name": "Reserve One"
+    }
+   ]
+  }
+ }
+}

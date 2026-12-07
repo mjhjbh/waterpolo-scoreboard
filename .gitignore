@@ -1,0 +1,5 @@
+node_modules/
+state.json
+gamecards/
+# personal data: team names, player names, posters, walk-up songs
+data/

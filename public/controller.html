@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Score controller</title>
+<style>
+  :root { --bg: #05182a; --panel: #0a2640; --raise: #12385c; --text: #eaf2fb; --muted: #7f9bb6; --danger: #ff4b4b; --warn: #ff5a36; }
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-rows: auto 1fr auto; row-gap: 0;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+             max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  /* Only block selection on controls, never on the page as a whole (iOS can then refuse typing in inputs) */
+  button, .score, .team-name, .period span {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+  }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+
+  /* ---------- Main scoring screen ---------- */
+  #top { grid-row: 1; display: none; gap: 10px; margin-bottom: 12px; }
+  body.dual #top, body.editing #top, body.clockon #top { display: grid; }
+  #teams { grid-row: 2; display: grid; grid-template-columns: 1fr; gap: 12px; min-height: 0; margin-bottom: 12px; }
+  @media (min-width: 700px) and (orientation: landscape) { #teams { grid-template-columns: 1fr 1fr; } }
+  .team {
+    background: var(--panel); border-radius: 18px; padding: 14px; border-top: 8px solid var(--edge);
+    display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 0;
+  }
+  .team-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .team-name { flex: 1; min-width: 0; font-size: 24px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cap-colour { flex: none; font-size: 15px; font-weight: 700; color: var(--cap); background: var(--pill, var(--raise)); padding: 5px 12px; border-radius: 999px; }
+  .score { text-align: center; font-size: clamp(64px, 16vh, 140px); font-weight: 800; line-height: 1; color: var(--cap); align-self: center; font-variant-numeric: tabular-nums; }
+  .actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .actions button { border-radius: 14px; font-weight: 800; }
+  .actions button:active { transform: scale(0.97); }
+  .plus  { background: var(--cap); color: var(--on-cap, #05182a); box-shadow: inset 0 0 0 3px var(--stroke, transparent); font-size: 34px; min-height: 72px; grid-column: span 2; }
+  .foul  { background: var(--raise); color: var(--text); font-size: 26px; min-height: 60px; grid-column: span 1; box-shadow: inset 0 0 0 3px var(--warn); }
+
+  #bar { grid-row: 3; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; align-items: stretch; }
+  .period { grid-column: span 1; }
+  .period { display: flex; align-items: center; background: var(--panel); border-radius: 14px; overflow: hidden; }
+  .period button { background: transparent; width: 56px; font-size: 28px; font-weight: 800; padding: 14px 0; }
+  .period span { min-width: 64px; text-align: center; font-weight: 800; font-size: 22px; }
+  #toast { position: fixed; left: 50%; bottom: 110px; transform: translate(-50%, 20px); max-width: 90vw; background: #fff; color: #0b1a2b; font-weight: 700; font-size: 20px; padding: 16px 22px; border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 50; text-align: center; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #more { display: contents; }
+  #open-more { display: none; }
+  .bar-btn { background: var(--raise); border-radius: 14px; font-size: 18px; font-weight: 700; padding: 14px; }
+  .bar-btn.armed { background: var(--danger); }
+  .bar-btn.primary { background: #2f7bff; }
+  .bar-btn.on { background: var(--warn); color: #fff; }
+
+  /* Dual screen: which game this controller is scoring */
+  #gamebar { display: none; grid-template-columns: 1fr 1fr; gap: 10px; }
+  body.dual #gamebar { display: grid; }
+  #gamebar button { background: var(--panel); border-radius: 14px; padding: 10px 12px; text-align: left; border: 4px solid transparent; min-width: 0; }
+  #gamebar button[aria-pressed="true"] { border-color: #fff; background: var(--raise); }
+  #gamebar b { display: block; font-size: 20px; }
+  #gamebar small { display: block; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #gamebar button[aria-pressed="true"] small { color: var(--text); }
+  #gamebar button.armed { border-color: var(--warn); background: rgba(255, 90, 54, 0.2); }
+  #gamebar button.armed small { color: #fff; font-weight: 700; }
+
+  /* Running clock: time, start/stop, reset */
+  #clockbar { display: none; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; background: var(--panel); border-radius: 14px; padding: 8px 10px; }
+  body.clockon #clockbar { display: grid; }
+  #clockbar .clock-time { font-size: 38px; font-weight: 800; line-height: 1; padding-left: 6px; }
+  .clock-time.zero { color: #ff4b4b; }
+  #clock-toggle { min-width: 120px; min-height: 52px; border-radius: 12px; background: #3ddc97; color: #05182a; font-size: 20px; font-weight: 800; }
+  #clock-toggle.running { background: var(--danger, #e5484d); color: #fff; }
+  #clock-toggle:disabled { opacity: 0.35; }
+  #clock-reset { min-height: 52px; padding: 0 14px; border-radius: 12px; background: var(--raise); font-size: 16px; font-weight: 700; }
+  #clock-reset.armed { background: var(--danger, #e5484d); }
+  .es-clock { background: var(--panel); border-radius: 18px; padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  .es-clock .clock-time { font-size: 34px; font-weight: 800; min-width: 96px; text-align: center; }
+  .es-clock button { min-width: 64px; height: 46px; border-radius: 10px; background: var(--raise); font-size: 17px; font-weight: 800; }
+  .es-clock .lbl { flex-basis: 100%; text-align: center; color: var(--muted); font-size: 14px; }
+  .minutes { display: flex; align-items: center; gap: 12px; background: var(--panel); border-radius: 18px; padding: 14px 18px; justify-content: space-between; }
+  .minutes b { font-size: 19px; }
+  .minutes .step { width: 190px; }
+  /* Edit mode */
+  #editbar { display: none; grid-template-columns: auto 1fr 1fr; gap: 10px; align-items: center; background: rgba(255, 90, 54, 0.18); border: 3px solid var(--warn); border-radius: 14px; padding: 8px 10px; }
+  body.editing #editbar { display: grid; }
+  #editbar .lbl { font-weight: 800; letter-spacing: 0.08em; color: var(--warn); }
+  #editbar button { background: var(--raise); border-radius: 12px; padding: 12px; font-size: 17px; font-weight: 700; }
+  body.editing #teams { box-shadow: 0 0 0 3px rgba(255, 90, 54, 0.5); border-radius: 18px; }
+
+  #status { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); font-size: 13px; padding: 3px 12px; border-radius: 999px; background: var(--danger); display: none; z-index: 50; }
+  body.offline #status { display: block; }
+
+  /* ---------- Full-screen overlays ---------- */
+  .overlay {
+    position: fixed; inset: 0; background: var(--bg); z-index: 10; overflow-y: auto; display: none;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  body.picker-open #picker, body.pre-open #pregame, body.post-open #post, body.settings-open #settings, body.escores-open #escores, body.card-open #card { display: block; }
+  #post { z-index: 20; }
+  .inner { max-width: 1000px; margin: 0 auto; display: grid; gap: 16px; }
+  .inner h1 { font-size: 26px; }
+  .inner .sub { color: var(--muted); font-size: 17px; margin-top: 4px; }
+
+  /* Goal: cap number picker */
+  #picker { border-top: 10px solid var(--edge); }
+  #picker .inner { max-width: 760px; }
+  #picker h1 { color: var(--cap); }
+  #numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  @media (min-width: 600px) { #numbers { grid-template-columns: repeat(7, 1fr); } }
+  #numbers button {
+    aspect-ratio: 1; border-radius: 18px; background: var(--cap); color: var(--on-cap, #05182a); box-shadow: inset 0 0 0 3px var(--stroke, transparent); min-width: 0; padding: 4px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; line-height: 1.1;
+  }
+  #numbers .n { font-size: 36px; font-weight: 800; }
+  #numbers .pl { font-size: 13px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #numbers .gc { font-size: 12px; font-weight: 600; opacity: 0.8; min-height: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.picker-foul #picker h1 { color: var(--warn); }
+  #numbers button:active { transform: scale(0.94); }
+  #numbers button:disabled { opacity: 0.18; }
+  #picker-untracked { display: none; }
+  body.picker-remove #picker-untracked { display: block; }
+  .wide-btn { background: var(--raise); padding: 16px; font-size: 18px; font-weight: 700; border-radius: 14px; }
+
+  /* Pregame */
+  #pre-teams { display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { #pre-teams { grid-template-columns: 1fr 1fr; } }
+  .pre-team { background: var(--panel); border-radius: 18px; padding: 16px; border-top: 8px solid var(--edge); display: grid; gap: 12px; align-content: start; }
+  .pre-team h2 { font-size: 15px; color: var(--muted); font-weight: 600; }
+  .team-select, .pname {
+    width: 100%; background: var(--raise); color: var(--text); border: 0; border-radius: 10px;
+    padding: 12px; font-size: 18px; font-weight: 700;
+  }
+  .team-select { font-size: 20px; }
+  .pname { font-weight: 600; }
+  .pname::placeholder { color: var(--muted); }
+  /* Colour choices carry their name (and a tick when chosen) so they never rely on colour alone */
+  .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+  .swatches button {
+    display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 14px 0 8px;
+    border-radius: 999px; background: var(--raise); border: 3px solid transparent; font-size: 16px; font-weight: 700;
+  }
+  .cap-colour, .score, .sum-scores .sc, .sum-list .cap, .row .num, .es-row .num, .es-team h2, #picker h1 { -webkit-text-stroke: 0.035em var(--stroke, transparent); paint-order: stroke fill; }
+  .swatches .dot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.55); }
+  .swatches button[aria-pressed="true"] { border-color: #fff; }
+  .swatches button[aria-pressed="true"]::after { content: "✓"; font-weight: 800; }
+  .rows { display: grid; gap: 8px; }
+  .row { display: grid; grid-template-columns: 34px 1fr 64px 64px; gap: 10px; align-items: center; }
+  .row .num { font-weight: 800; font-size: 20px; text-align: center; color: var(--cap); }
+  .tog { height: 44px; border-radius: 10px; background: var(--cap); color: var(--on-cap, #05182a); box-shadow: inset 0 0 0 2px var(--stroke, transparent); font-weight: 800; }
+  .row.off .tog { background: var(--raise); color: var(--muted); }
+  .swp { height: 44px; border-radius: 10px; background: var(--raise); color: var(--text, #fff); font-weight: 700; }
+  .swp[aria-pressed=true] { background: #f5c518; color: #111; }
+  #card-body table { width: 100%; border-collapse: collapse; font-size: 18px; }
+  #card-body th { text-align: center; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 6px 4px; }
+  #card-body td { text-align: center; padding: 9px 4px; border-top: 1px solid rgba(255,255,255,.1); font-variant-numeric: tabular-nums; }
+  #card-body tr.q td { background: var(--raise); font-weight: 800; letter-spacing: .08em; text-align: left; padding: 8px 10px; }
+  #card-body td.a-G { color: #5cdb8b; font-weight: 800; } #card-body td.a-E, #card-body td.a-P { color: var(--warn); font-weight: 800; }
+  #card-body td.sc { font-weight: 800; }
+  #card-csv { margin-bottom: 0; }
+  #post-card { margin: 10px 0 0; }
+  .post-edit { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; align-items: center; margin: 12px 0; }
+  .post-edit .lbl { font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--warn); }
+  #special[hidden] { display: none; }
+  .special-box { background: var(--panel, #12304f); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+  .special-box h2 { font-size: 16px; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .seg button, .sp-row button { min-height: 44px; border-radius: 10px; background: var(--raise); color: inherit; font-weight: 700; padding: 0 12px; }
+  .seg button[aria-pressed=true], .sp-row button[aria-pressed=true] { background: #f5c518; color: #111; }
+  .special-box [hidden] { display: none !important; }
+  .sp-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sp-row input { flex: 1 1 140px; min-height: 44px; }
+  .res-head { margin: 14px 0 2px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .row.res .num { color: var(--muted); }
+  .row.res .tog { background: var(--raise); color: var(--muted); font-size: 12px; box-shadow: none; }
+  .add-res { height: 44px; border-radius: 10px; background: var(--raise); color: inherit; font-weight: 700; margin-top: 8px; }
+  .row.swap-from { outline: 3px solid #f5c518; border-radius: 10px; }
+  .rows.swapping .pname { cursor: pointer; }
+  .row.off .pname { opacity: 0.4; }
+  .sticky-actions { display: grid; grid-template-columns: 1fr; gap: 10px; position: sticky; bottom: 0; background: var(--bg); padding: 12px 0 4px; }
+
+  /* Settings and master edit */
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; background: var(--panel); border-radius: 18px; padding: 18px; text-align: left; }
+  .switch b { font-size: 21px; display: block; }
+  .switch small { color: var(--muted); font-size: 16px; display: block; margin-top: 4px; }
+  .switch .pill { flex: none; min-width: 84px; text-align: center; border-radius: 999px; padding: 12px 18px; font-weight: 800; font-size: 20px; background: var(--raise); color: var(--muted); }
+  .switch[aria-pressed="true"] .pill { background: #3ddc97; color: #05182a; }
+  #es-clock-wrap:empty { display: none; }
+  #es-teams { display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { #es-teams { grid-template-columns: 1fr 1fr; } }
+  .es-team { background: var(--panel); border-radius: 18px; padding: 14px; border-top: 8px solid var(--edge); display: grid; gap: 8px; align-content: start; }
+  .es-team h2 { font-size: 20px; color: var(--cap); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .es-head, .es-row { display: grid; grid-template-columns: 34px 1fr 128px 128px; gap: 8px; align-items: center; }
+  .es-head { font-size: 12px; color: var(--muted); text-align: center; }
+  .es-head span:nth-child(2) { text-align: left; }
+  .es-row .id { display: contents; }
+  .es-row .num { font-weight: 800; font-size: 19px; text-align: center; color: var(--cap); }
+  .es-row .pl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .es-row.off { opacity: 0.45; }
+  .step { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; text-align: center; font-weight: 800; font-size: 20px; }
+  .step button { height: 44px; border-radius: 10px; background: var(--raise); font-size: 24px; font-weight: 800; }
+  .step button:disabled { opacity: 0.25; }
+  .step.fl span { color: var(--warn); }
+  .es-total { display: grid; grid-template-columns: 1fr 128px; gap: 8px; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 10px; font-weight: 700; }
+  .es-total small { display: block; color: var(--muted); font-weight: 500; font-size: 13px; }
+
+  /* Post-game */
+  .sum-scores { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; text-align: center; }
+  .sum-scores .nm { font-size: 22px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum-scores .sc { font-size: clamp(44px, 10vh, 84px); font-weight: 800; line-height: 1.05; color: var(--cap); }
+  .sum-scores .dash { font-size: 40px; color: var(--muted); }
+  .sum-lists { display: grid; gap: 12px; grid-template-columns: 1fr; }
+  @media (min-width: 700px) { .sum-lists { grid-template-columns: 1fr 1fr; } }
+  .sum-list { background: var(--panel); border-radius: 18px; padding: 14px 16px; border-top: 8px solid var(--edge); }
+  .sum-list h3 { font-size: 14px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .sum-list ul { list-style: none; padding: 0; }
+  .sum-list li { display: grid; grid-template-columns: 40px 1fr 50px 74px; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 17px; }
+  .sum-list .cap { color: var(--cap); font-weight: 800; }
+  .sum-list .pn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum-list .g, .sum-list .f { font-weight: 800; text-align: center; }
+  .sum-list .f { color: var(--warn); }
+  .sum-list li.out { opacity: 0.6; }
+  .sum-list li.out span.cap, .sum-list li.out span.pn { text-decoration: line-through; text-decoration-thickness: 0.12em; }
+  .sum-list .zero { color: var(--muted); font-weight: 600; }
+  .sum-list li.lh { border-bottom-color: rgba(255,255,255,0.22); }
+  .sum-list li.lh span { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; }
+  .sum-list li.lh span:nth-child(2) { text-align: left; }
+  .sum-list .none { color: var(--muted); display: block; }
+  #post-body { width: 100%; max-width: none; margin: 0; }
+  .post-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  /* End-of-period screen: only a way back to the game, never a way to end it */
+  body.break-mode #post-new { display: none; }
+  body.break-mode .post-actions { grid-template-columns: 1fr; }
+  /* ---------- Phones and other small controllers: use as little screen as possible ---------- */
+  @media (max-width: 700px), (max-height: 520px) {
+    body { padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+    #top { gap: 6px; margin-bottom: 8px; }
+    #teams { gap: 8px; margin-bottom: 8px; overflow-y: auto; grid-auto-rows: minmax(min-content, 1fr); }
+    .team { min-height: min-content; }
+    /* each team: name row, then score on the left and a compact button block on the right */
+    .team { padding: 8px 10px 10px; gap: 6px; border-top-width: 6px; border-radius: 14px; grid-template-columns: minmax(0, 0.8fr) minmax(0, 2fr); grid-template-rows: auto 1fr; }
+    .team-head { grid-column: 1 / -1; }
+    .team-name { font-size: 19px; }
+    .cap-colour { font-size: 13px; padding: 3px 10px; }
+    .score { font-size: clamp(44px, 10vh, 84px); }
+    .actions { grid-template-columns: repeat(2, 1fr); gap: 6px; align-self: center; }
+    .plus { order: -1; grid-column: span 2; min-height: 52px; font-size: 26px; }
+    .foul { grid-column: span 1; min-height: 46px; font-size: 20px; }
+    #bar { grid-template-columns: auto 1fr 1fr; gap: 8px; }
+    .period button { width: 46px; padding: 12px 0; }
+    .period span { min-width: 50px; font-size: 20px; }
+    .bar-btn { padding: 12px 8px; font-size: 17px; }
+    #open-more { display: block; }
+    #more {
+      display: none; position: fixed; left: 8px; right: 8px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 15;
+      grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; background: var(--panel); border-radius: 16px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.7);
+    }
+    body.more-open #more { display: grid; }
+    body.more-open #open-more { background: #fff; color: #05182a; }
+    #gamebar { gap: 6px; }
+    #gamebar button { padding: 5px 10px; border-width: 3px; border-radius: 12px; }
+    #gamebar b { font-size: 16px; }
+    #gamebar small { font-size: 12px; }
+    #editbar { padding: 5px 8px; gap: 6px; }
+    #editbar .lbl { font-size: 12px; }
+    #editbar button { padding: 8px 6px; font-size: 14px; min-height: 40px; }
+    #gamebar button { min-height: 44px; }
+    /* master edit: cap number with the name tucked under it, then the two steppers */
+    .es-head, .es-row { grid-template-columns: 58px 1fr 1fr; }
+    .es-head span:nth-child(2) { display: none; }
+    .es-row .id { display: grid; line-height: 1.15; min-width: 0; }
+    .es-row .num { font-size: 17px; }
+    .es-row .pl { font-size: 10px; color: var(--muted); text-align: center; }
+    .step { grid-template-columns: 34px 1fr 34px; }
+    .step button { height: 40px; }
+    .es-total { grid-template-columns: 1fr 120px; }
+    .inner h1 { font-size: 22px; }
+    .inner .sub { font-size: 15px; }
+    .overlay { padding: 10px; }
+  }
+  @media (orientation: landscape) and (min-width: 560px) { #teams { grid-template-columns: 1fr 1fr; } }
+  /* short landscape screens: game toggle and edit strip share one row */
+  @media (max-height: 520px) and (min-width: 560px) { body.dual.editing #top { grid-template-columns: 1fr 1fr; align-items: stretch; } #editbar { grid-template-columns: auto 1fr 1fr; } #editbar .lbl { display: none; } #editbar { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 700px) { #numbers { gap: 8px; } #numbers .n { font-size: 30px; } .pre-team { padding: 12px; } }
+
+</style>
+</head>
+<body class="offline">
+  <div id="status">Reconnecting…</div>
+  <div id="top">
+    <div id="clockbar">
+      <span class="clock-time" id="clock-time">8:00</span>
+      <button id="clock-toggle">Start</button>
+      <button id="clock-reset">Reset</button>
+    </div>
+    <div id="gamebar" role="group" aria-label="Game being scored">
+      <button id="game-0" aria-pressed="true"><b>Game 1</b><small></small></button>
+      <button id="game-1" aria-pressed="false"><b>Game 2</b><small></small></button>
+    </div>
+    <div id="editbar">
+      <span class="lbl">EDIT MODE</span>
+      <button id="edit-teams">Teams &amp; line-ups</button>
+      <button id="edit-scores">Scores &amp; fouls</button>
+    </div>
+  </div>
+  <div id="teams"></div>
+
+  <div id="bar">
+    <div class="period">
+      <button id="p-down" aria-label="Previous period">−</button>
+      <span id="period">Q1</span>
+      <button id="p-up" aria-label="Next period">+</button>
+    </div>
+    <button class="bar-btn" id="undo">Undo</button>
+    <button class="bar-btn" id="open-more" aria-expanded="false">More ▴</button>
+    <div id="more">
+      <button class="bar-btn" id="reset">Reset game</button>
+      <button class="bar-btn" id="open-pre">Pregame</button>
+      <button class="bar-btn" id="open-post">Postgame</button>
+      <button class="bar-btn" id="edit-toggle">Edit mode</button>
+      <button class="bar-btn" id="open-settings">Settings</button>
+    </div>
+  </div>
+
+  <!-- Goal / remove-goal: choose the cap number -->
+  <div id="picker" class="overlay" role="dialog" aria-labelledby="picker-title">
+    <div class="inner">
+      <div><h1 id="picker-title">Goal</h1><p class="sub" id="picker-sub">Tap the scorer</p></div>
+      <div id="numbers"></div>
+      <button class="wide-btn" id="picker-untracked">Remove without a number</button>
+      <button class="wide-btn" id="picker-cancel">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Pregame: teams, colours, players -->
+  <div id="pregame" class="overlay" role="dialog" aria-labelledby="pre-title">
+    <div class="inner">
+      <div>
+        <h1 id="pre-title">Pregame setup</h1>
+        <p class="sub" id="pre-sub">The scoreboard is showing the line-ups. Pick the teams and enter player names by cap number; changes appear on the scoreboard as you go. Switch a number Off if nobody wears it. Names are remembered for each team.</p>
+      </div>
+      <div id="pre-teams"></div>
+      <section id="special" class="special-box">
+        <h2>Centre display</h2>
+        <div class="seg" id="sp-type">
+          <button type="button" data-t="none">Off</button>
+          <button type="button" data-t="image">Poster</button>
+          <button type="button" data-t="birthday">Birthday</button>
+        </div>
+        <div id="sp-image" class="sp-row"></div>
+        <div id="sp-bday" class="sp-row"></div>
+      </section>
+      <div class="sticky-actions">
+        <button class="wide-btn primary bar-btn" id="pre-start">Start game (show scoreboard)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div id="settings" class="overlay" role="dialog" aria-labelledby="set-title">
+    <div class="inner">
+      <h1 id="set-title">Settings</h1>
+      <button class="switch" id="dual-switch" aria-pressed="false">
+        <span><b>Dual screen</b><small>Score two games at once. The scoreboard splits into a left half (Game 1) and a right half (Game 2). Each controller picks which game it is scoring with the Game 1 / Game 2 toggle at the top. Pregame, end of quarter and everything else only affect the game being controlled.</small></span>
+        <span class="pill" id="dual-pill">Off</span>
+      </button>
+      <button class="switch" id="clock-switch" aria-pressed="false">
+        <span><b>Enable running clock</b><small>Adds a countdown clock under the scores on the scoreboard, and a Start / Stop button on the controller. Each game has its own clock in dual screen, and each quarter starts again from the time below.</small></span>
+        <span class="pill" id="clock-pill">Off</span>
+      </button>
+      <div class="minutes" id="clock-minutes">
+        <b>Minutes to start at</b>
+        <div class="step"><button id="min-down" aria-label="One minute less">−</button><span id="min-val">8</span><button id="min-up" aria-label="One minute more">+</button></div>
+      </div>
+      <button class="wide-btn" id="set-close">Close</button>
+    </div>
+  </div>
+
+  <!-- Edit mode: master edit of scores and fouls (the scoreboard keeps showing the live game) -->
+  <div id="escores" class="overlay" role="dialog" aria-labelledby="es-title">
+    <div class="inner">
+      <div>
+        <h1 id="es-title">Edit scores &amp; fouls</h1>
+        <p class="sub">Corrections change the scoreboard straight away, with no goal or foul animation. The game carries on as normal.</p>
+      </div>
+      <div id="es-clock-wrap"></div>
+      <div id="es-teams"></div>
+      <div class="sticky-actions"><button class="wide-btn primary bar-btn" id="es-done">Done</button></div>
+    </div>
+  </div>
+
+  <!-- Game card: the scorer's sheet. Shown on this controller only, never on the scoreboard -->
+  <div id="card" class="overlay" role="dialog" aria-labelledby="card-title">
+    <div class="inner">
+      <h1 id="card-title">Game card</h1>
+      <p class="sub" id="card-legend"></p>
+      <div id="card-body"></div>
+      <div class="post-actions">
+        <button class="wide-btn" id="card-csv">Download CSV</button>
+        <button class="wide-btn primary" id="card-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Postgame summary -->
+  <div id="post" class="overlay" role="dialog" aria-labelledby="post-title">
+    <div class="inner">
+      <h1 id="post-title">Post-game</h1>
+      <div id="post-body" class="inner"></div>
+      <button class="wide-btn" id="post-card">Game card</button>
+      <div class="post-edit">
+        <span class="lbl">Edit</span>
+        <button class="wide-btn" id="post-edit-scores">Scores &amp; fouls</button>
+        <button class="wide-btn" id="post-edit-teams">Teams &amp; line-ups</button>
+      </div>
+      <div class="post-actions">
+        <button class="wide-btn" id="post-back">Back to game</button>
+        <button class="wide-btn" id="post-new">New game</button>
+      </div>
+    </div>
+  </div>
+
+<script type="module">
+  import { clockLeft, fmtClock, setCap, connect, gameView, periodLabel, plural, clone, blankPlayers, summary, playerName, colorName, TEAMS, PALETTE } from "./shared.js";
+
+  const $ = (id) => document.getElementById(id);
+  const h = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const LABELS = { home: "Home team", away: "Away team" };
+  let current = null; // the game this controller is scoring, flattened (see gameView)
+  let root = null;    // everything the server sent
+  let gameIdx = 0;    // 0 or 1; only used while dual screen is on
+  try { gameIdx = localStorage.getItem("wp-game") === "1" ? 1 : 0; } catch {}
+  let editMode = false, editPre = false, editScores = false, cardOpen = false;
+  const activeGame = () => (root?.dual ? gameIdx : 0);
+  const gameTag = () => (root?.dual ? ` · Game ${gameIdx + 1}` : "");
+
+  const toast = document.body.appendChild(Object.assign(document.createElement("div"), { id: "toast" }));
+  let toastTimer;
+  function showUndo(text) {
+    toast.textContent = `↩ Undone: ${text}`;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 4000);
+  }
+
+  const rawSend = connect({
+    role: "controller",
+    onState: (state) => { root = state; render(); drawClock(); },
+    onUndo: showUndo,
+    onStatus: (ok) => document.body.classList.toggle("offline", !ok),
+  });
+
+  // Every intent says which game it is for (the server ignores this unless dual screen is on)
+  const send = (msg) => rawSend({ game: activeGame(), ...msg });
+
+  // ---------- Main screen ----------
+  for (const team of TEAMS) {
+    const card = h("section", "team");
+    card.id = team;
+    card.innerHTML = `
+      <div class="team-head"><span class="team-name" id="${team}-name"></span><span class="cap-colour" id="${team}-colour"></span></div>
+      <div class="score" id="${team}-score">0</div>
+      <div class="actions">
+        <button class="plus"  id="${team}-plus"  aria-label="Goal (G) for ${team}">G +1</button>
+        <button class="foul"  id="${team}-x"     aria-label="Exclusion (EX) for ${team}">EX +1</button>
+        <button class="foul"  id="${team}-p"     aria-label="Penalty (PEN) for ${team}">PEN +1</button>
+      </div>`;
+    $("teams").appendChild(card);
+    $(`${team}-plus`).onclick = () => openPicker(team, "add");
+    $(`${team}-x`).onclick = () => openPicker(team, "X");
+    $(`${team}-p`).onclick = () => openPicker(team, "P");
+  }
+  $("p-up").onclick = () => send({ type: "period", delta: 1 });
+  $("p-down").onclick = () => send({ type: "period", delta: -1 });
+  $("undo").onclick = () => send({ type: "undo" });
+  $("open-pre").onclick = () => send({ type: "mode", mode: "pre" });
+  $("open-settings").onclick = () => document.body.classList.add("settings-open");
+  $("set-close").onclick = () => document.body.classList.remove("settings-open");
+  $("dual-switch").onclick = () => rawSend({ type: "dual", on: !root?.dual });
+  // Switching game needs a second tap, so nobody scores the wrong game by accident
+  let armedGame = null, armTimer;
+  const disarm = () => {
+    clearTimeout(armTimer);
+    armedGame = null;
+    for (const g of [0, 1]) $(`game-${g}`).classList.remove("armed");
+    renderGameBar();
+  };
+  function renderGameBar() {
+    if (!root) return;
+    for (const g of [0, 1]) {
+      const b = $(`game-${g}`), gm = root.games[g];
+      b.setAttribute("aria-pressed", String(g === gameIdx));
+      b.querySelector("small").textContent = armedGame === g ? "Tap again to switch" : `${gm.home.name} v ${gm.away.name}`;
+    }
+  }
+  for (const g of [0, 1]) {
+    $(`game-${g}`).onclick = () => {
+      if (g === gameIdx) return disarm();
+      if (armedGame !== g) {
+        armedGame = g;
+        $(`game-${g}`).classList.add("armed");
+        clearTimeout(armTimer);
+        armTimer = setTimeout(disarm, 3000);
+        return renderGameBar();
+      }
+      clearTimeout(armTimer);
+      armedGame = null;
+      $(`game-${g}`).classList.remove("armed");
+      gameIdx = g;
+      try { localStorage.setItem("wp-game", String(g)); } catch {}
+      editPre = false; editScores = false; cardOpen = false; preBuilt = false; draft = null;
+      render();
+    };
+  }
+  $("edit-toggle").onclick = () => {
+    editMode = !editMode;
+    if (!editMode) { editPre = false; editScores = false; preBuilt = false; draft = null; }
+    render();
+  };
+  $("edit-teams").onclick = () => { editPre = true; render(); };
+  $("edit-scores").onclick = () => { editScores = true; render(); };
+  // End-of-quarter / post-game: the same editors, opened over the summary. The scoreboard stays on the summary.
+  $("post-edit-scores").onclick = () => { editScores = true; render(); };
+  $("post-card").onclick = () => { cardOpen = true; render(); };
+  $("card-close").onclick = () => { cardOpen = false; render(); };
+  const cardRows = (state) => {
+    let hs = 0, as = 0;
+    return (state.events || []).map((e) => {
+      if (e.a === "G") e.team === "home" ? hs++ : as++;
+      return { p: e.p, time: e.t == null ? "" : fmtClock(e.t), side: e.team === "home" ? "W" : "B", cap: e.cap ?? "", a: e.a, score: `${hs}-${as}` };
+    });
+  };
+  function renderCard(state) {
+    $("card-title").textContent = "Game card" + gameTag();
+    $("card-legend").textContent = `W = ${state.home.name}   ·   B = ${state.away.name}   ·   G goal, E exclusion, P penalty`;
+    const rows = cardRows(state);
+    const body = $("card-body");
+    body.textContent = "";
+    if (!rows.length) { body.appendChild(h("p", "sub", "Nothing recorded yet. Goals, exclusions and penalties appear here in order.")); return; }
+    const table = h("table");
+    const head = h("tr");
+    for (const t of ["Time", "Cap", "#", "Action", "Score"]) head.appendChild(h("th", null, t));
+    table.appendChild(head);
+    let lastP = null;
+    for (const r of rows) {
+      if (r.p !== lastP) {
+        lastP = r.p;
+        const q = h("tr", "q"); const td = h("td", null, periodLabel(r.p)); td.colSpan = 5; q.appendChild(td); table.appendChild(q);
+      }
+      const tr = h("tr");
+      tr.append(h("td", null, r.time || "–"), h("td", null, r.side), h("td", null, r.cap === "" ? "–" : r.cap), h("td", `a-${r.a}`, r.a), h("td", "sc", r.score));
+      table.appendChild(tr);
+    }
+    body.appendChild(table);
+  }
+  $("card-csv").onclick = () => {
+    const st = current;
+    const lines = [`"${st.home.name} (W) v ${st.away.name} (B)"`, "Period,Time,Cap,Number,Action,Score",
+      ...cardRows(st).map((r) => [`Q${r.p}`, r.time, r.side, r.cap, r.a, r.score].join(","))];
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
+    a.download = `gamecard-${st.home.name}-v-${st.away.name}.csv`.replace(/[^\w.-]+/g, "_");
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  $("post-edit-teams").onclick = () => { editPre = true; render(); };
+  $("es-done").onclick = () => { editScores = false; render(); };
+  $("open-post").onclick = () => send({ type: "mode", mode: "post" });
+
+  // On small screens the less-used buttons live in a "More" sheet
+  const setMore = (open) => {
+    document.body.classList.toggle("more-open", open);
+    $("open-more").setAttribute("aria-expanded", String(open));
+    $("open-more").textContent = open ? "More ▾" : "More ▴";
+  };
+  $("open-more").onclick = () => setMore(!document.body.classList.contains("more-open"));
+  $("more").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (btn && !btn.classList.contains("armed")) setMore(false); // Reset stays open for its confirming second tap
+  });
+
+  // A destructive button that needs a second tap within 3 seconds
+  function twoTap(btn, idle, armedText, action) {
+    let timer;
+    btn.onclick = () => {
+      if (btn.classList.contains("armed")) {
+        clearTimeout(timer);
+        btn.classList.remove("armed");
+        btn.textContent = idle;
+        action();
+      } else {
+        btn.classList.add("armed");
+        btn.textContent = armedText;
+        timer = setTimeout(() => { btn.classList.remove("armed"); btn.textContent = idle; }, 3000);
+      }
+    };
+  }
+  twoTap($("reset"), "Reset game", "Tap again to reset", () => send({ type: "reset" }));
+  twoTap($("post-new"), "New game", "Tap again: clears scores", () => send({ type: "reset" }));
+  $("post-back").onclick = () => send({ type: "mode", mode: "live" });
+
+  // ---------- Goal picker (cap number, with player names and goal counts) ----------
+  let pickTeam = null, pickMode = "add"; // "add" (goal), "remove" (goal), "X" (exclusion) or "P" (penalty)
+  const numberBtns = [];
+  const closePicker = () => document.body.classList.remove("picker-open");
+
+  for (let n = 1; n <= 14; n++) {
+    const b = h("button");
+    b.append(h("span", "n", n), h("span", "pl"), h("span", "gc"));
+    b.setAttribute("aria-label", `Cap number ${n}`);
+    b.onclick = () => {
+      if (pickMode === "X" || pickMode === "P") send({ type: "foul", team: pickTeam, cap: n, kind: pickMode });
+      else send({ type: "goal", team: pickTeam, delta: pickMode === "add" ? 1 : -1, cap: n });
+      closePicker();
+    };
+    $("numbers").appendChild(b);
+    numberBtns.push(b);
+  }
+  $("picker-cancel").onclick = closePicker;
+  $("picker-untracked").onclick = () => { send({ type: "goal", team: pickTeam, delta: -1 }); closePicker(); };
+
+  function openPicker(team, mode) {
+    if (!current) return;
+    pickTeam = team;
+    pickMode = mode;
+    const isFoul = mode === "X" || mode === "P";
+    const tally = (isFoul ? current.fouls : current.goals)?.[team] || {};
+    const name = current[team].name;
+    setCap($("picker"), current[team].color);
+    $("picker-title").textContent = {
+      add: `Goal (G) for ${name}`,
+      remove: `Remove goal from ${name}`,
+      X: `Exclusion (X) for ${name}`,
+      P: `Penalty (P) for ${name}`,
+    }[mode] + gameTag();
+    $("picker-sub").textContent = {
+      add: "Tap the cap number of the scorer",
+      remove: "Tap the cap number whose goal to remove",
+      X: "Tap the cap number of the player. Exclusions and penalties are counted together as major fouls.",
+      P: "Tap the cap number of the player. Exclusions and penalties are counted together as major fouls.",
+    }[mode];
+    numberBtns.forEach((b, i) => {
+      const n = i + 1;
+      const count = tally[n] || 0;
+      const player = current[team].players?.[n];
+      b.querySelector(".pl").textContent = player?.name || "";
+      b.querySelector(".gc").textContent = count ? plural(count, isFoul ? "major foul" : "goal") : "";
+      b.disabled = mode === "remove" ? !count : player?.active === false;
+    });
+    document.body.classList.toggle("picker-remove", mode === "remove");
+    document.body.classList.toggle("picker-foul", isFoul);
+    document.body.classList.add("picker-open");
+  }
+
+  // ---------- Pregame: a live mode, edits are published to the scoreboard as you go ----------
+  let draft = null, teamList = [], preBuilt = false, saveTimer;
+
+  const flushSetup = () => {
+    clearTimeout(saveTimer);
+    if (draft) send({ type: "setup", home: draft.home, away: draft.away });
+  };
+  const queueSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flushSetup, 300); };
+
+  async function buildPregame(state) {
+    preBuilt = true;
+    try { teamList = await (await fetch("/api/teams")).json(); } catch { teamList = []; }
+    draft = {}; swapFrom = null;
+    for (const t of TEAMS) {
+      const s = state[t];
+      draft[t] = { name: s.name, color: s.color, players: clone(s.players || blankPlayers()) };
+    }
+    const root = $("pre-teams");
+    root.textContent = "";
+    for (const t of TEAMS) root.appendChild(buildPreTeam(t));
+    $("pregame").scrollTop = 0;
+  }
+
+  function buildPreTeam(t) {
+    const box = h("section", "pre-team");
+    setCap(box, draft[t].color);
+    const select = h("select", "team-select");
+    select.setAttribute("aria-label", `${LABELS[t]} name`);
+    const swatches = h("div", "swatches");
+    swatches.setAttribute("role", "group");
+    swatches.setAttribute("aria-label", `${LABELS[t]} cap colour`);
+    const rows = h("div", "rows");
+    box.append(h("h2", null, LABELS[t]), select, swatches, rows);
+
+    const names = teamList.includes(draft[t].name) ? teamList : [draft[t].name, ...teamList];
+    for (const n of names) select.add(new Option(n, n));
+    select.value = draft[t].name;
+    select.onchange = () => {
+      flushSetup(); // save the team we're leaving first, so its players are remembered
+      // Switching team loads that team's remembered players (or a blank list)
+      const name = select.value;
+      draft[t].name = name;
+      draft[t].players = clone(
+        current.rosters?.[name] || (name === current[t].name ? current[t].players : blankPlayers())
+      );
+      renderRows(t, rows);
+      queueSave();
+    };
+
+    for (const color of PALETTE) {
+      const b = h("button");
+      b.type = "button";
+      const dot = h("span", "dot");
+      dot.style.background = color;
+      b.append(dot, colorName(color));
+      b.setAttribute("aria-label", `Cap colour ${colorName(color)}`);
+      b.setAttribute("aria-pressed", String(color === draft[t].color));
+      b.onclick = () => {
+        draft[t].color = color;
+        setCap(box, color);
+        swatches.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        queueSave();
+      };
+      swatches.appendChild(b);
+    }
+    renderRows(t, rows);
+    return box;
+  }
+
+  const rowsEls = {};
+  function renderRows(t, rows) {
+    rowsEls[t] = rows;
+    rows.textContent = "";
+    const pl = draft[t].players;
+    pl.reserves ||= [];
+    const same = (k) => swapFrom && swapFrom.t === t && swapFrom.k === k;
+    const redraw = () => { renderRows(t, rows); queueSave(); };
+    // Pairs a row with its Swap button and the tap-to-pick behaviour once a swap is started
+    const wire = (row, input, numEl, swp, k, doSwap) => {
+      swp.type = "button";
+      swp.setAttribute("aria-pressed", String(same(k)));
+      if (same(k)) row.classList.add("swap-from");
+      swp.onclick = () => {
+        if (same(k)) swapFrom = null;
+        else {
+          const prev = swapFrom;
+          swapFrom = { t, k };
+          if (prev && prev.t !== t && rowsEls[prev.t]) renderRows(prev.t, rowsEls[prev.t]);
+        }
+        renderRows(t, rows);
+      };
+      if (swapFrom && swapFrom.t === t && swapFrom.k !== k) {
+        const pick = (e) => { e.preventDefault(); doSwap(swapFrom.k); swapFrom = null; redraw(); };
+        input.readOnly = true;
+        input.disabled = false;
+        input.addEventListener("pointerdown", pick);
+        numEl.addEventListener("pointerdown", pick);
+      }
+    };
+    // Swap two slots: a cap number is "c<n>", a reserve is "r<i>". A reserve coming on gets the cap switched on.
+    const get = (k) => (k[0] === "c" ? pl[k.slice(1)] : pl.reserves[k.slice(1)]);
+    const put = (k, v) => { if (k[0] === "c") pl[k.slice(1)] = v; else pl.reserves[k.slice(1)] = v; };
+    const swapSlots = (a, b) => {
+      const va = get(a), vb = get(b);
+      const toCap = (v) => ({ name: v.name, active: true });
+      const toRes = (v) => ({ name: v.name });
+      if (a[0] === "c" && b[0] === "c") { put(a, vb); put(b, va); }
+      else if (a[0] === "r" && b[0] === "r") { put(a, vb); put(b, va); }
+      else {
+        const [cap, res] = a[0] === "c" ? [a, b] : [b, a];
+        const c = get(cap), r = get(res);
+        put(cap, toCap(r)); put(res, toRes(c));
+      }
+    };
+    for (let n = 1; n <= 14; n++) {
+      const p = pl[n];
+      const k = "c" + n;
+      const row = h("div", "row" + (p.active ? "" : " off"));
+      const input = h("input", "pname");
+      input.type = "text";
+      input.maxLength = 24;
+      input.placeholder = "Player name";
+      input.autocomplete = "off";
+      input.setAttribute("autocapitalize", "words");
+      input.setAttribute("aria-label", `Cap ${n} player name`);
+      input.value = p.name;
+      input.disabled = !p.active;
+      input.oninput = () => { p.name = input.value; queueSave(); };
+      const tog = h("button", "tog", p.active ? "On" : "Off");
+      tog.type = "button";
+      tog.setAttribute("aria-label", `Cap ${n} on or off`);
+      tog.setAttribute("aria-pressed", String(p.active));
+      tog.onclick = () => {
+        p.active = !p.active;
+        row.classList.toggle("off", !p.active);
+        tog.textContent = p.active ? "On" : "Off";
+        tog.setAttribute("aria-pressed", String(p.active));
+        input.disabled = !p.active;
+        queueSave();
+      };
+      const swp = h("button", "swp", "Swap");
+      swp.setAttribute("aria-label", `Swap cap ${n} with another`);
+      const num = h("span", "num", n);
+      wire(row, input, num, swp, k, (from) => swapSlots(from, k));
+      row.append(num, input, tog, swp);
+      rows.appendChild(row);
+    }
+    // Reserves: players listed beyond the 14 caps; Swap one with a cap number to bring them on
+    const head = h("div", "res-head", "Reserves");
+    rows.appendChild(head);
+    pl.reserves.forEach((r, i) => {
+      const k = "r" + i;
+      const row = h("div", "row res");
+      const input = h("input", "pname");
+      input.type = "text";
+      input.maxLength = 24;
+      input.placeholder = "Reserve name";
+      input.autocomplete = "off";
+      input.setAttribute("autocapitalize", "words");
+      input.setAttribute("aria-label", `Reserve ${i + 1} name`);
+      input.value = r.name;
+      input.oninput = () => { r.name = input.value; queueSave(); };
+      const del = h("button", "tog", "Remove");
+      del.type = "button";
+      del.onclick = () => { pl.reserves.splice(i, 1); if (swapFrom && swapFrom.t === t) swapFrom = null; redraw(); };
+      const swp = h("button", "swp", "Swap");
+      swp.setAttribute("aria-label", `Swap reserve ${i + 1} with a cap number`);
+      const num = h("span", "num", "R");
+      wire(row, input, num, swp, k, (from) => swapSlots(from, k));
+      row.append(num, input, del, swp);
+      rows.appendChild(row);
+    });
+    const add = h("button", "add-res", "+ Add reserve");
+    add.type = "button";
+    add.onclick = () => { pl.reserves.push({ name: "" }); redraw(); };
+    rows.appendChild(add);
+    rows.classList.toggle("swapping", !!(swapFrom && swapFrom.t === t));
+  }
+  let swapFrom = null;
+
+  // ---------- Pregame centre display (poster / birthday message) ----------
+  let specials = { birthdays: [], images: [] };
+  fetch("/api/specials").then((r) => r.json()).then((d) => { specials = d; if (current) renderSpecialCtl(current); }).catch(() => {});
+  function renderSpecialCtl(state) {
+    const sp = state.special || { type: "none", image: "", names: [] };
+    const save = (next) => send({ type: "special", special: next });
+    document.querySelectorAll("#sp-type button").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.t === sp.type));
+      b.onclick = () => save({ ...sp, type: b.dataset.t, image: sp.image || specials.images[0]?.file || "" });
+    });
+    const img = $("sp-image"), bd = $("sp-bday");
+    img.hidden = sp.type !== "image";
+    bd.hidden = sp.type !== "birthday";
+    img.textContent = "";
+    for (const i of specials.images) {
+      const b = h("button", null, i.label);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(sp.image === i.file));
+      b.onclick = () => save({ ...sp, type: "image", image: i.file });
+      img.appendChild(b);
+    }
+    bd.textContent = "";
+    const names = new Set(sp.names || []);
+    const all = [...specials.birthdays, ...[...names].filter((n) => !specials.birthdays.includes(n))];
+    for (const n of all) {
+      const b = h("button", null, n);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(names.has(n)));
+      b.onclick = () => { names.has(n) ? names.delete(n) : names.add(n); save({ ...sp, type: "birthday", names: [...names] }); };
+      bd.appendChild(b);
+    }
+    const inp = h("input");
+    inp.type = "text"; inp.placeholder = "Add another name"; inp.maxLength = 40;
+    const add = h("button", null, "Add");
+    add.type = "button";
+    add.onclick = () => { const v = inp.value.trim(); if (v) { names.add(v); save({ ...sp, type: "birthday", names: [...names] }); } };
+    bd.append(inp, add);
+  }
+
+  $("pre-start").onclick = () => {
+    flushSetup();
+    if (editPre && current.mode !== "pre") { editPre = false; preBuilt = false; draft = null; render(); } // edit mode: just close, the game is already live
+    else send({ type: "mode", mode: "live" });
+  };
+
+  // ---------- Post-game summary ----------
+  function renderPost(state) {
+    const s = summary(state);
+    const body = $("post-body");
+    body.textContent = "";
+
+    const scores = h("div", "sum-scores");
+    const block = (t) => {
+      const d = h("div");
+      setCap(d, s[t].color);
+      d.append(h("div", "nm", s[t].name), h("div", "sc", s[t].score));
+      return d;
+    };
+    scores.append(block("home"), h("div", "dash", "–"), block("away"));
+
+    const lists = h("div", "sum-lists");
+    for (const t of TEAMS) {
+      const d = s[t];
+      const sec = h("section", "sum-list");
+      setCap(sec, d.color);
+      sec.appendChild(h("h3", null, d.name));
+      const ul = h("ul");
+      const addRow = (cls, cap, name, goals, fouls) => {
+        const li = h("li", cls);
+        for (const [c, v] of [["cap", cap], ["pn", name], ["g", goals], ["f", fouls]]) {
+          const span = h("span", c, v === 0 ? "–" : v);
+          if (v === 0) span.classList.add("zero");
+          li.appendChild(span);
+        }
+        ul.appendChild(li);
+      };
+      if (d.players.length || d.unassigned) {
+        addRow("lh", "", "Player", "Goals", "Major fouls");
+        d.players.forEach((x) => addRow(x.fouls >= 3 ? "out" : "", `#${x.cap}`, x.name, x.goals, x.fouls));
+        if (d.unassigned) addRow("", "", "Number not recorded", d.unassigned, 0);
+      } else {
+        ul.appendChild(h("li", null, "No goals or major fouls")).classList.add("none");
+      }
+      sec.appendChild(ul);
+      lists.appendChild(sec);
+    }
+    body.append(scores, lists);
+  }
+
+  // ---------- Running clock ----------
+  const clockOn = () => !!(root?.settings?.clockEnabled);
+  function drawClock() {
+    if (!current || !clockOn()) return;
+    const c = current.clock, left = clockLeft(c);
+    document.querySelectorAll(".clock-time").forEach((el) => { el.textContent = fmtClock(left); el.classList.toggle("zero", left <= 0); });
+    const t = $("clock-toggle");
+    t.textContent = c.running ? "Stop" : "Start";
+    t.classList.toggle("running", c.running);
+    t.disabled = !c.running && left <= 0;
+  }
+  setInterval(drawClock, 250);
+  $("clock-toggle").onclick = () => send({ type: "clock", action: current.clock.running ? "stop" : "start" });
+  twoTap($("clock-reset"), "Reset", "Sure?", () => send({ type: "clock", action: "reset" }));
+  $("clock-switch").onclick = () => rawSend({ type: "settings", clockEnabled: !clockOn() });
+  const setMinutes = (d) => rawSend({ type: "settings", clockMinutes: Math.min(60, Math.max(1, (root?.settings?.clockMinutes || 8) + d)) });
+  $("min-down").onclick = () => setMinutes(-1);
+  $("min-up").onclick = () => setMinutes(1);
+
+  // ---------- Master edit: fix scores and fouls after the fact ----------
+  function stepper(cls, value, onMinus, onPlus) {
+    const d = h("div", "step " + cls);
+    const minus = h("button", null, "−"), plus = h("button", null, "+");
+    minus.type = plus.type = "button";
+    minus.disabled = value <= 0;
+    minus.onclick = onMinus;
+    plus.onclick = onPlus;
+    d.append(minus, h("span", null, value), plus);
+    return d;
+  }
+
+  function renderEditScores(state) {
+    $("es-title").textContent = "Edit scores & fouls" + gameTag();
+    const cw = $("es-clock-wrap");
+    cw.textContent = "";
+    if (clockOn()) {
+      const box = h("div", "es-clock");
+      box.appendChild(h("div", "lbl", "Game clock (works while it is running too)"));
+      for (const [label, s] of [["−10s", -10], ["−1s", -1]]) { const b = h("button", null, label); b.onclick = () => send({ type: "clock", action: "adjust", seconds: s }); box.appendChild(b); }
+      box.appendChild(h("span", "clock-time", ""));
+      for (const [label, s] of [["+1s", 1], ["+10s", 10]]) { const b = h("button", null, label); b.onclick = () => send({ type: "clock", action: "adjust", seconds: s }); box.appendChild(b); }
+      cw.appendChild(box);
+      drawClock();
+    }
+    const root = $("es-teams");
+    root.textContent = "";
+    for (const t of TEAMS) {
+      const team = state[t];
+      const goals = state.goals?.[t] || {}, fouls = state.fouls?.[t] || {};
+      const sec = h("section", "es-team");
+      setCap(sec, team.color);
+      sec.appendChild(h("h2", null, team.name));
+      const edit = (field, cap, delta) => send({ type: "edit", team: t, field, cap, delta });
+
+      const total = h("div", "es-total");
+      const label = h("div", null, "Team score");
+      const unassigned = team.score - Object.values(goals).reduce((a, b) => a + b, 0);
+      if (unassigned > 0) label.appendChild(h("small", null, `${plural(unassigned, "goal")} with no number`));
+      total.append(label, stepper("", team.score, () => edit("score", null, -1), () => edit("score", null, 1)));
+      sec.appendChild(total);
+
+      const head = h("div", "es-head");
+      head.append(h("span"), h("span", null, "Player"), h("span", null, "Goals"), h("span", null, "Major fouls"));
+      sec.appendChild(head);
+      for (let n = 1; n <= 14; n++) {
+        const p = team.players?.[n];
+        const row = h("div", "es-row" + (p?.active === false ? " off" : ""));
+        const id = h("span", "id");
+        id.append(h("span", "num", n), h("span", "pl", p?.name || ""));
+        row.append(
+          id,
+          stepper("", goals[n] || 0, () => edit("goals", n, -1), () => edit("goals", n, 1)),
+          stepper("fl", fouls[n] || 0, () => edit("fouls", n, -1), () => edit("fouls", n, 1)),
+        );
+        sec.appendChild(row);
+      }
+      root.appendChild(sec);
+    }
+  }
+
+  // ---------- State -> screen ----------
+  function render() {
+    if (!root) return;
+    const state = (current = gameView(root, activeGame()));
+    const dual = !!root.dual;
+    document.body.classList.toggle("dual", dual);
+    document.body.classList.toggle("editing", editMode);
+    document.body.classList.toggle("clockon", clockOn());
+    $("clock-pill").textContent = clockOn() ? "On" : "Off";
+    $("clock-switch").setAttribute("aria-pressed", String(clockOn()));
+    $("clock-minutes").style.display = clockOn() ? "" : "none";
+    $("min-val").textContent = root.settings?.clockMinutes ?? 8;
+    $("edit-toggle").textContent = editMode ? "Exit edit mode" : "Edit mode";
+    $("edit-toggle").classList.toggle("on", editMode);
+    $("dual-switch").setAttribute("aria-pressed", String(dual));
+    $("dual-pill").textContent = dual ? "On" : "Off";
+    renderGameBar();
+
+    for (const team of TEAMS) {
+      const t = state[team];
+      setCap($(team), t.color);
+      $(`${team}-score`).textContent = t.score;
+      $(`${team}-name`).textContent = t.name;
+      $(`${team}-colour`).textContent = `${colorName(t.color)} caps`;
+    }
+    $("period").textContent = periodLabel(state.period);
+
+    const pre = state.mode === "pre" || editPre;
+    document.body.classList.toggle("pre-open", pre);
+    if (pre) {
+      const editing = editPre && state.mode !== "pre";
+      $("special").hidden = editing;
+      const shown = state.mode === "live" ? "the live game" : "the summary";
+      $("pre-title").textContent = (editing ? "Edit teams & line-ups" : "Pregame setup") + gameTag();
+      $("pre-sub").textContent = editing
+        ? `The scoreboard keeps showing ${shown}. Change teams, colours and player names and they update as you go. Switch a number Off if nobody wears it.`
+        : "The scoreboard is showing the line-ups. Pick the teams and enter player names by cap number; changes appear on the scoreboard as you go. Switch a number Off if nobody wears it. Names are remembered for each team.";
+      $("pre-start").textContent = editing ? "Done" : "Start game (show scoreboard)";
+    }
+    if (pre && !(document.activeElement && document.activeElement.closest?.('#sp-bday input'))) renderSpecialCtl(state);
+    if (pre && !preBuilt) buildPregame(state);
+    if (!pre) { preBuilt = false; draft = null; }
+
+    document.body.classList.toggle("escores-open", editScores);
+    if (editScores) renderEditScores(state);
+
+    const post = (state.mode === "post" || state.mode === "break") && !editPre && !editScores && !cardOpen;
+    const showCard = cardOpen && (state.mode === "post" || state.mode === "break");
+    if (!showCard) cardOpen = false;
+    document.body.classList.toggle("card-open", showCard);
+    if (showCard) renderCard(state);
+    document.body.classList.toggle("post-open", post);
+    document.body.classList.toggle("break-mode", state.mode === "break");
+    if (post) {
+      $("post-title").textContent = (state.mode === "break" ? `End of ${periodLabel(state.endedPeriod || 1)}` : "Post-game") + gameTag();
+      renderPost(state);
+    }
+  }
+</script>
+</body>
+</html>

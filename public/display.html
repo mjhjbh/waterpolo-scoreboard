@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scoreboard</title>
+<style>
+  /* --bg is the Water Polo SA logo blue (sampled from logo.png); panels are a darker shade of it */
+  /* Game 1 uses the Water Polo SA logo blue; in dual screen Game 2 gets its own shade (change --bg-game-2 to try others) */
+  :root { --bg-game-1: #00457c; --bg-game-2: #00566e; --bg: #00457c; --panel: #00203a; --text: #eaf2fb; --muted: #b4cde6; --warn: #ff5a36; --logo: 8vh; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); overflow: hidden; cursor: none; }
+  body {
+    font-family: "Bahnschrift", "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    padding: 3vh 3vw;
+    gap: 2vh;
+  }
+
+  /* ---------- Dual screen: two games, one in each half ---------- */
+  body.game2 { --bg: var(--bg-game-2); }
+  body.half-left { padding-right: 6vw; }
+  body.half-right { padding-left: 6vw; }
+  body.half-right #logo { left: 6vw; }
+  /* Split-screen summary: the two team lists sit one above the other, and scroll slowly if they don't fit */
+  body.half-left .post-lists, body.half-right .post-lists { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; gap: 2vh; }
+  body.half-left .plist.stats li, body.half-right .plist.stats li { grid-template-columns: 2.1em 1fr 2.3em 3.7em; gap: 0.5em; }
+  body.half-left .plist ul, body.half-right .plist ul { flex: 1; overflow: hidden; }
+  body.half-left .plist.stats li.lh, body.half-right .plist.stats li.lh { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  #dual { display: none; }
+  body.dual { display: block; padding: 0; }
+  body.dual > :not(#dual) { display: none !important; }
+  body.dual #dual { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0; background: #f4f7fb; } /* the light strip shows through the torn edges */
+  #dual iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+
+  /* ---------- Live scoreboard ---------- */
+  /* Water Polo SA logo, fixed in the top-left corner above every screen */
+  #logo { position: fixed; left: 3vw; top: 3vh; width: var(--logo); height: var(--logo); border-radius: 1.2vh; z-index: 8; }
+  header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 3vw; min-height: var(--logo); }
+  #home-name { padding-left: calc(var(--logo) + 1.5vw); } /* leave room for the logo */
+  .name { font-size: min(8vh, 5vw); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Long team names (more than ~16 letters) wrap onto two lines at a smaller size */
+  .name.long { font-size: min(5.6vh, 3.4vw); white-space: normal; line-height: 1.2; }
+  .lname.long { font-size: min(5.2vh, 3.3vw); white-space: normal; line-height: 1.2; }
+  .ps-name.long { font-size: min(4.4vh, 2.8vw); white-space: normal; line-height: 1.2; }
+  #away-name { text-align: right; }
+  #period { font-size: min(7vh, 4vw); font-weight: 700; padding: 0.6vh 2.4vw; border-radius: 999px; background: var(--panel); }
+
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; min-height: 0; position: relative; }
+  #home { grid-column: 1; } #away { grid-column: 2; } /* fixed cells, so a scoring panel can leave the grid without moving the other */
+  .opp { display: none; }
+  /* Thin white outline round anything drawn in black caps colour */
+  .score, .lname, .ps-score, .plist .cap, .team .banner, .team.goal .banner em, .team.goal.noname .banner > span { -webkit-text-stroke: 0.035em var(--stroke, transparent); paint-order: stroke fill; }
+  /* "White caps" / "Black caps" label at the top of each scorecard */
+  .capname {
+    position: absolute; top: 2.4vh; left: 50%; transform: translateX(-50%); z-index: 2; white-space: nowrap;
+    font-size: min(3.6vh, 2.2vw); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--cap); background: var(--pill, rgba(255, 255, 255, 0.08)); padding: 0.6vh 1.6vw; border-radius: 999px;
+    -webkit-text-stroke: 0.035em var(--stroke, transparent); paint-order: stroke fill;
+  }
+  .team.goal .capname { display: none; }
+  .plist .cap, .team .banner > span { -webkit-text-stroke-width: 0.06em; }
+  .team {
+    display: grid; place-items: center;
+    background: var(--panel); border-radius: 2vh; border-top: 1.4vh solid var(--edge);
+    min-width: 0; position: relative; overflow: hidden;
+    padding-bottom: 6vh; /* leaves room for the goal banner under the score */
+  }
+  .score { font-size: min(50vh, 24vw); font-weight: 800; line-height: 1; color: var(--cap); position: relative; z-index: 1; }
+
+  footer { min-height: 6vh; align-content: center; gap: 0.4vh; display: grid; place-items: center; color: var(--muted); font-size: min(3.4vh, 2vw); }
+  #slot { display: none; }
+  /* Running clock: a shorter score panel with a big countdown underneath (turns red at zero) */
+  #clock { display: none; justify-self: center; background: var(--panel); border-radius: 2vh; padding: 0.6vh 5vw; font-size: min(21vh, 12vw); font-weight: 800; line-height: 1.1; letter-spacing: 0.02em; color: var(--text); }
+  #clock.zero { color: #ff4b4b; }
+  body.clockon { grid-template-rows: auto 1fr auto auto; }
+  body.clockon #clock { display: block; }
+  body.clockon .score { font-size: min(32vh, 22vw); }
+  body.clockon .team { padding-top: 6.5vh; padding-bottom: 1vh; }
+  body.clockon .score { font-size: min(30vh, 22vw); }
+  #disclaimer, .disclaimer { font-size: min(2.2vh, 1.4vw); opacity: 0.85; text-align: center; padding: 0 3vw; }
+  #hint { display: none; }
+  body.no-controller #hint { display: block; }
+  #offline { position: fixed; right: 1.5vw; top: 1.5vh; width: 1.6vh; height: 1.6vh; border-radius: 50%; background: #ff4b4b; display: none; z-index: 9; }
+  body.offline #offline { display: block; }
+
+  /* ---------- Goal celebration (10 seconds; keep in sync with CELEBRATE_MS) ---------- */
+  .ring {
+    position: absolute; left: 50%; top: 50%;
+    width: 30vh; height: 30vh; margin: -15vh 0 0 -15vh;
+    border: 0.9vh solid var(--edge); border-radius: 50%; opacity: 0; pointer-events: none;
+  }
+  .ring:nth-child(2) { animation-delay: 0.25s !important; }
+  .ring:nth-child(3) { animation-delay: 0.5s !important; }
+
+  .banner {
+    position: absolute; left: 0; right: 0; bottom: 2vh; text-align: center;
+    font-size: min(7.5vh, 5.2vw); font-weight: 800; letter-spacing: 0.05em; line-height: 1.1;
+    color: var(--cap); opacity: 0; pointer-events: none; z-index: 2;
+  }
+  .banner em, .banner small { display: block; max-width: 94%; margin: 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .banner em { font-style: normal; font-size: 0.6em; font-weight: 800; letter-spacing: 0.03em; color: var(--text); }
+  .banner small { font-size: 0.48em; font-weight: 700; letter-spacing: 0.04em; color: var(--text); opacity: 0.9; }
+  .banner em:empty, .banner small:empty { display: none; }
+
+  .p {
+    position: absolute; left: 50%; top: 50%; width: var(--s); height: var(--s);
+    background: var(--c); border-radius: 2px; pointer-events: none; z-index: 2;
+    animation: burst 1.6s cubic-bezier(0.1, 0.7, 0.3, 1) forwards;
+  }
+  /* The scoring team's panel grows to cover the whole scoreboard area (opposition panel included), in the scorer's colour. */
+  .team.goal {
+    position: absolute; inset: 0; z-index: 3; padding-bottom: 0;
+    border: 1.4vh solid var(--edge); border-radius: 2vh;
+    animation: glow 2s ease-out 5, expand 0.45s ease-out;
+  }
+  #home.goal, #away.goal { grid-column: 1 / -1; grid-row: 1; }
+  #home.goal { --from: inset(0 52% 0 0); } #away.goal { --from: inset(0 0 0 52%); }
+  @keyframes expand { from { clip-path: var(--from); } to { clip-path: inset(0 0 0 0); } }
+  .team.goal .opp {
+    display: block; position: absolute; left: 0; right: 0; bottom: 2.5vh; text-align: center; z-index: 2;
+    font-size: min(3.6vh, 2.2vw); font-weight: 700; color: var(--muted); white-space: pre; padding: 0 2vw;
+  }
+  .team.goal .ring    { animation: ring 1.8s ease-out 5; }
+
+  /* While a goal is celebrated, the team score shrinks to a small figure at the top and the scorer takes over:
+     "Goal #7", the player's name (very large) and their goal count. */
+  .team.goal .score   { animation: demote 10s ease-in-out; }
+  .team.goal .banner  {
+    animation: goalbanner 10s ease-out;
+    top: 0; bottom: 0; padding: 15vh 3vw 9vh; letter-spacing: 0;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+  }
+  .team.goal .banner > span { display: block; font-size: min(8.5vh, 4.4vw); letter-spacing: 0.05em; }
+  .team.goal .banner em {
+    max-width: 100%; margin: 1vh 0; overflow: visible; white-space: normal; overflow-wrap: anywhere;
+    font-size: var(--ns, min(11vh, 6vw)); line-height: 1.05; letter-spacing: 0.01em; color: var(--cap);
+  }
+  .team.goal .banner small {
+    max-width: 100%; overflow: visible; white-space: normal;
+    font-size: min(11vh, 6vw); font-weight: 800; letter-spacing: 0.02em; color: var(--text); opacity: 1;
+  }
+  /* The celebration shows only the team that scored and the scorer: no team scores or cap numbers; the scorer's goal count stays */
+  .team.goal .score, .team.goal .opp { display: none !important; }
+  .team.goal .banner { padding: 9vh 3vw; }
+  .team.goal .banner > span { white-space: normal; overflow-wrap: anywhere; text-align: center; }
+  .team.goal.noname .banner > span { font-size: min(17vh, 9vw); color: var(--cap); } /* no player name: make the goal text itself the hero */
+
+  /* Major foul (exclusion / penalty): 10 seconds of pulsing warning glow, no confetti, score untouched */
+  .team.foul          { animation: foulglow 1.25s ease-in-out 8; }
+  .team.foul .ring    { border-color: var(--warn); animation: ring 1.8s ease-out 5; }
+  .team.foul .banner  { color: var(--warn); animation: banner 10s ease-out; }
+
+  /* Third major foul: the player is out of the game. Takes over the panel like a goal does, in warning colours. */
+  .team.out .score   { animation: demote 10s ease-in-out; }
+  .team.out .banner  {
+    animation: goalbanner 10s ease-out; color: var(--warn);
+    top: 0; bottom: 0; padding: 15vh 1.5vw 3vh; letter-spacing: 0;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+  }
+  .team.out .banner > span { display: block; font-size: min(11vh, 6.2vw); line-height: 1.05; letter-spacing: 0.01em; text-transform: uppercase; animation: wobble 0.9s ease-in-out 10; }
+  .team.out .banner em { max-width: 100%; margin: 2vh 0 1vh; overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: min(8vh, 4.6vw); line-height: 1.05; }
+  .team.out .banner small { max-width: 100%; overflow: visible; white-space: normal; font-size: min(5vh, 2.8vw); font-weight: 800; color: var(--warn); opacity: 1; }
+  @keyframes wobble { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+  @keyframes foulglow {
+    0%, 100% { box-shadow: inset 0 0 0 0 transparent; }
+    50%      { box-shadow: inset 0 0 16vh 3vh var(--warn); }
+  }
+
+  @keyframes demote {
+    0%   { transform: translateY(0) scale(1.1); filter: brightness(1.8); }
+    6%   { transform: translateY(-26vh) scale(0.22); filter: brightness(1.2); }
+    93%  { transform: translateY(-26vh) scale(0.22); filter: brightness(1); }
+    100% { transform: translateY(0) scale(1); filter: brightness(1); }
+  }
+  @keyframes goalbanner {
+    0%   { transform: scale(0.85); opacity: 0; }
+    5%   { transform: scale(1.04); opacity: 1; }
+    8%   { transform: scale(1);    opacity: 1; }
+    88%  { transform: scale(1);    opacity: 1; }
+    96%  { transform: scale(1);    opacity: 0; }
+    100% { transform: scale(1);    opacity: 0; }
+  }
+  @keyframes glow { 0% { box-shadow: inset 0 0 18vh 4vh var(--edge); } 100% { box-shadow: inset 0 0 0 0 transparent; } }
+  @keyframes ring { 0% { transform: scale(0.3); opacity: 0.9; } 100% { transform: scale(4.5); opacity: 0; } }
+  @keyframes banner {
+    0%   { transform: translateY(100%); opacity: 0; }
+    3%   { transform: translateY(0);    opacity: 1; }
+    92%  { transform: translateY(0);    opacity: 1; }
+    100% { transform: translateY(0);    opacity: 0; }
+  }
+  @keyframes burst {
+    0%   { transform: translate(-50%, -50%) rotate(0) scale(1); opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--r)) scale(0.5); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .team.goal, .team.goal .score, .team.goal .ring, .team.foul, .team.foul .ring, .team.out .score, .team.out .banner > span { animation: none; }
+    .team.goal .banner, .team.foul .banner { animation: fade 10s ease-out; }
+    .team.goal .score, .team.out .score { transform: translateY(-26vh) scale(0.22); }
+    @keyframes fade { 0%, 92% { opacity: 1; } 100% { opacity: 0; } }
+  }
+
+  /* ---------- Pregame line-ups ---------- */
+  #pre {
+    position: fixed; inset: 0; background: var(--bg); z-index: 5; display: none;
+    padding: 3vh 3vw; grid-template-rows: auto 1fr; gap: 2vh;
+  }
+  body.pre #pre { display: grid; }
+  .lineups { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; min-height: 0; }
+  .lineups.has-special { grid-template-columns: minmax(0, 1fr) 27vw minmax(0, 1fr); }
+  .special { display: none; min-height: 0; }
+  .has-special .special { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .special img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 2vh; box-shadow: 0 0 4vh rgba(0,0,0,0.6); }
+  .bday { background: var(--panel); border-radius: 2vh; border-top: 1.2vh solid #f5c518; padding: 3vh 1.5vw; width: 100%; }
+  .bday .cake { font-size: 9vh; line-height: 1; }
+  .bday h3 { font-size: min(7vh, 3.6vw); font-weight: 800; color: #f5c518; line-height: 1.05; margin: 1vh 0 2vh; text-transform: uppercase; }
+  .bday .bn { font-size: min(5vh, 2.6vw); font-weight: 800; margin: 1vh 0; overflow-wrap: anywhere; }
+  .lname { font-size: min(7vh, 4.4vw); font-weight: 800; color: var(--cap); margin-bottom: 1.5vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------- Post-game summary ---------- */
+  #post {
+    position: fixed; inset: 0; background: var(--bg); z-index: 5; display: none;
+    padding: 3vh 3vw; grid-template-rows: auto auto 1fr auto; gap: 2vh;
+  }
+  body.post #post { display: grid; }
+  .post-title { min-height: var(--logo); display: flex; align-items: center; justify-content: center; text-align: center; font-size: min(4vh, 2.8vw); letter-spacing: 0.3em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  .post-scores { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; gap: 3vw; }
+  .post-scores .ps-dash { align-self: center; }
+  .ps { text-align: center; min-width: 0; background: var(--panel); border-radius: 2vh; padding: 0.6vh 0 0.2vh; display: flex; flex-direction: column; justify-content: center; }
+  .ps-name { font-size: min(5.5vh, 3.4vw); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ps-score { font-size: min(13vh, 7.5vw); font-weight: 800; line-height: 1.05; color: var(--cap); }
+  .ps-dash { font-size: min(8vh, 4.5vw); color: var(--muted); }
+  .post-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; min-height: 0; }
+  .plist {
+    background: var(--panel); border-radius: 2vh; border-top: 1.2vh solid var(--edge);
+    padding: 1.6vh 1.6vw; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .plist h3 { font-size: min(2.4vh, 1.5vw); letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.6vh; }
+  .plist ul { list-style: none; padding: 0; display: flex; flex-direction: column; min-height: 0; }
+  .plist li {
+    display: grid; grid-template-columns: 4.5ch 1fr auto; gap: 1.2vw; align-items: baseline;
+    padding: 0.5vh 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: var(--fs, 4vh);
+  }
+  .plist .cap { color: var(--cap); font-weight: 800; }
+  .plist .pn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .plist .g { font-weight: 800; }
+  /* Leaderboard table: columns are cap, player, goals, major fouls */
+  .plist.stats li { grid-template-columns: 3em 1fr 3.2em 4.6em; gap: 0.8em; padding: 0.22em 0; }
+  .plist.stats .g, .plist.stats .f { text-align: center; font-weight: 800; }
+  .plist.stats .f { color: var(--warn); }
+  .plist.stats .zero { color: var(--muted); font-weight: 600; }
+  .plist.stats li.out { opacity: 0.6; }
+  .plist.stats li.out span.cap, .plist.stats li.out span.pn { text-decoration: line-through; text-decoration-thickness: 0.12em; }
+  .plist.stats li.lh { border-bottom-color: rgba(255, 255, 255, 0.22); }
+  .plist.stats li.lh span { font-size: 0.6em; font-weight: 600; color: var(--muted); text-align: center; }
+  .plist.stats li.lh span:nth-child(2) { text-align: left; }
+  .plist li.none { display: block; border-bottom: 0; }
+  .plist .none { color: var(--muted); font-size: min(4vh, 2.4vw); }
+</style>
+</head>
+<body class="offline">
+  <div id="dual"></div>
+  <img id="logo" src="logo.png" alt="Water Polo South Australia">
+  <div id="offline" title="Disconnected from server"></div>
+
+  <header>
+    <div class="name" id="home-name">Home</div>
+    <div id="period">Q1</div>
+    <div class="name" id="away-name">Away</div>
+  </header>
+
+  <main>
+    <section class="team" id="home">
+      <div class="capname" id="home-capname"></div>
+      <div class="ring"></div><div class="ring"></div><div class="ring"></div>
+      <div class="score" id="home-score">0</div>
+      <div class="opp" id="home-opp"></div>
+      <div class="banner"><span id="home-banner">Goal!</span><em id="home-player"></em><small id="home-count"></small></div>
+    </section>
+    <section class="team" id="away">
+      <div class="capname" id="away-capname"></div>
+      <div class="ring"></div><div class="ring"></div><div class="ring"></div>
+      <div class="score" id="away-score">0</div>
+      <div class="opp" id="away-opp"></div>
+      <div class="banner"><span id="away-banner">Goal!</span><em id="away-player"></em><small id="away-count"></small></div>
+    </section>
+  </main>
+
+  <div id="clock">8:00</div>
+
+  <footer>
+    <div id="slot"></div>
+    <div id="disclaimer">This scoreboard is not the official score of Water Polo South Australia. Please refer to the scorers table for official results.</div>
+    <div id="hint">Open the controller on your iPad: <strong id="url"></strong></div>
+  </footer>
+
+  <section id="pre" aria-label="Line-ups">
+    <div class="post-title">Line-ups</div>
+    <div class="lineups">
+      <section class="plist" id="lu-home"><h2 class="lname" id="lu-home-name"></h2><ul></ul></section>
+      <div class="special" id="lu-special"></div>
+      <section class="plist" id="lu-away"><h2 class="lname" id="lu-away-name"></h2><ul></ul></section>
+    </div>
+  </section>
+
+  <section id="post" aria-label="Final result">
+    <div class="post-title" id="post-title">Full time</div>
+    <div class="post-scores">
+      <div class="ps" id="ps-home"><div class="ps-name" id="ps-home-name"></div><div class="ps-score" id="ps-home-score"></div></div>
+      <div class="ps-dash">–</div>
+      <div class="ps" id="ps-away"><div class="ps-name" id="ps-away-name"></div><div class="ps-score" id="ps-away-score"></div></div>
+    </div>
+    <div class="post-lists">
+      <section class="plist stats" id="pl-home"><h3>Leaderboard</h3><ul></ul></section>
+      <section class="plist stats" id="pl-away"><h3>Leaderboard</h3><ul></ul></section>
+    </div>
+    <div class="disclaimer">This scoreboard is not the official score of Water Polo South Australia. Please refer to the scorers table for official results.</div>
+  </section>
+
+<script type="module">
+  import { clockLeft, fmtClock, setCap, capEdge, colorName, gameView, connect, periodLabel, plural, summary, playerName, TEAMS } from "./shared.js";
+
+  const $ = (id) => document.getElementById(id);
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const CELEBRATE_MS = 10000;
+  const timers = {};
+  const waves = {};
+  // Dual screen: the top-level page shows two copies of itself side by side (?game=0 and ?game=1),
+  // each drawing one game. Every sizing unit is vw/vh, so each half scales to its own size.
+  const params = new URLSearchParams(location.search);
+  const embedded = params.has("game");
+  const GAME = embedded && params.get("game") === "1" ? 1 : 0;
+  document.body.classList.toggle("game2", GAME === 1);
+  if (embedded) document.body.classList.add(GAME === 1 ? "half-right" : "half-left"); // keeps content clear of the torn edge
+  if (GAME === 1) $("logo").src = "logo-clear.png"; // same logo with the blue removed, so it sits on Game 2's different background
+  let last = null;
+  // A ragged, torn-paper edge down the middle so the two games can't be mistaken for one.
+  // Fixed seed, so it looks the same every time. Each half tears differently.
+  function tornEdge(g) {
+    let seed = g ? 7 : 3;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const pts = [];
+    const steps = 46;
+    for (let i = 0; i <= steps; i++) {
+      const y = (i / steps) * 100;
+      const depth = 0.6 + rnd() * 1.6 + (i % 2 ? 0.9 : 0); // % of the half's width, jagged teeth
+      pts.push([g ? depth : 100 - depth, y]);
+    }
+    const outer = g ? "100% 100%, 100% 0" : "0 100%, 0 0";
+    return `polygon(${pts.map(([x, y]) => `${x.toFixed(2)}% ${y.toFixed(2)}%`).join(", ")}, ${outer})`;
+  }
+  function showDual(on) {
+    document.body.classList.toggle("dual", on);
+    const host = $("dual");
+    if (on && !host.firstChild) {
+      for (const g of [0, 1]) {
+        const f = document.createElement("iframe");
+        f.src = `display.html?game=${g}`;
+        f.title = `Game ${g + 1}`;
+        f.style.clipPath = tornEdge(g);
+        host.appendChild(f);
+      }
+    }
+    if (!on) host.textContent = "";
+  }
+
+  function setName(id, text, limit = 16) {
+    const el = $(id);
+    el.textContent = text;
+    el.classList.toggle("long", text.length > limit);
+  }
+
+  function celebrate(team, color, cap, name, teamName, count) {
+    const panel = $(team);
+    $(`${team}-banner`).textContent = teamName ? `Goal! ${teamName}` : "Goal!";
+    $(`${team}-player`).textContent = cap ? name : "";
+    $(`${team}-count`).textContent = cap && count ? plural(count, "goal") : "";
+    // The player's name is the star of the animation: size it to fit the panel
+    const hasName = Boolean(cap && name); // a player name only; the team name is always shown
+    const L = hasName ? name.length : 0;
+    panel.style.setProperty("--ns", L <= 8 ? "min(21vh, 12vw)" : L <= 12 ? "min(16vh, 9vw)" : L <= 18 ? "min(12vh, 7vw)" : "min(9.5vh, 5.4vw)");
+    panel.classList.toggle("noname", !hasName);
+    panel.classList.remove("goal", "foul", "out");
+    void panel.offsetWidth; // restart the animation if goals come in quick succession
+    panel.classList.add("goal");
+    clearTimeout(timers[team]);
+    timers[team] = setTimeout(() => panel.classList.remove("goal"), CELEBRATE_MS);
+    if (hasName) playWalkUp(name);
+
+    // Confetti in waves for the first ~9 seconds
+    clearInterval(waves[team]);
+    if (!reduceMotion) {
+      let n = 0;
+      confetti(panel, capEdge(color));
+      waves[team] = setInterval(() => {
+        confetti(panel, capEdge(color));
+        if (++n >= 7) clearInterval(waves[team]);
+      }, 1300);
+    }
+  }
+
+  // Walk-up songs: data/sounds/sounds.json maps a first name to an audio file in the same folder.
+  // The file is yours to supply; if it's missing nothing happens. Plays for the 10 seconds of the goal animation, then fades.
+  let audioReady = false, walkup = null;
+  const arm = () => { audioReady = true; };
+  addEventListener("pointerdown", arm); addEventListener("keydown", arm); // browsers only allow sound after one click or key press
+  async function playWalkUp(name) {
+    try {
+      const map = await (await fetch("sounds/sounds.json", { cache: "no-store" })).json();
+      const first = name.trim().split(/\s+/)[0].toLowerCase();
+      const file = map[first];
+      if (!file) return;
+      if (walkup) walkup.pause();
+      const a = (walkup = new Audio(`sounds/${encodeURIComponent(file)}`));
+      a.volume = 1;
+      await a.play();
+      setTimeout(() => {
+        const fade = setInterval(() => { a.volume = Math.max(0, a.volume - 0.1); if (a.volume <= 0) { clearInterval(fade); a.pause(); } }, 100);
+      }, CELEBRATE_MS - 1000);
+    } catch { /* no file, or sound not enabled yet */ }
+  }
+
+  // Exclusion (X) or penalty (P): show who, and their running total of major fouls
+  function showFoul(team, kind, cap, name, total) {
+    const panel = $(team);
+    clearInterval(waves[team]);
+    panel.querySelectorAll(".p").forEach((p) => p.remove()); // stop any goal confetti
+    const out = total >= 3; // three major fouls and the player is out of the game
+    $(`${team}-banner`).textContent = out ? "Hit the road, Jack!" : `${kind === "X" ? "Exclusion" : "Penalty"} #${cap}`;
+    $(`${team}-player`).textContent = out ? `#${cap}${name ? " " + name : ""}` : name;
+    $(`${team}-count`).textContent = out ? `${plural(total, "major foul")} – out of the game` : plural(total, "major foul");
+    panel.classList.remove("goal", "foul", "out");
+    void panel.offsetWidth;
+    panel.classList.add("foul");
+    if (out) panel.classList.add("out");
+    clearTimeout(timers[team]);
+    timers[team] = setTimeout(() => panel.classList.remove("foul", "out"), CELEBRATE_MS);
+  }
+
+  const foulTotal = (state, team) => Object.values(state.fouls?.[team] || {}).reduce((a, b) => a + b, 0);
+
+  function confetti(panel, color) {
+    const rand = (a, b) => a + Math.random() * (b - a);
+    for (let i = 0; i < 26; i++) {
+      const p = document.createElement("div");
+      p.className = "p";
+      p.style.setProperty("--c", i % 3 === 0 ? "#ffffff" : color);
+      p.style.setProperty("--s", `${rand(1.2, 2.6).toFixed(2)}vh`);
+      p.style.setProperty("--dx", `${rand(-22, 22).toFixed(1)}vw`);
+      p.style.setProperty("--dy", `${rand(-32, 32).toFixed(1)}vh`);
+      p.style.setProperty("--r", `${Math.round(rand(-540, 540))}deg`);
+      p.addEventListener("animationend", () => p.remove());
+      panel.appendChild(p);
+    }
+  }
+
+  // Pregame: show each team's named players (numbers switched Off are left out)
+  function renderSpecial(sp) {
+    const el = $("lu-special");
+    const key = JSON.stringify(sp || {});
+    el.parentElement.classList.toggle("has-special", !!sp && sp.type !== "none");
+    if (el.dataset.key === key) return;
+    el.dataset.key = key;
+    el.textContent = "";
+    if (sp?.type === "image" && sp.image) {
+      const img = document.createElement("img");
+      img.src = `/specials/${encodeURIComponent(sp.image)}`;
+      img.alt = "";
+      el.appendChild(img);
+    } else if (sp?.type === "birthday") {
+      const d = document.createElement("div");
+      d.className = "bday";
+      const cake = document.createElement("div"); cake.className = "cake"; cake.textContent = "\u{1F382}";
+      const h3 = document.createElement("h3"); h3.textContent = "Happy birthday!";
+      d.append(cake, h3);
+      for (const n of sp.names || []) { const b = document.createElement("div"); b.className = "bn"; b.textContent = n; d.appendChild(b); }
+      el.appendChild(d);
+    }
+  }
+
+  function renderPre(state) {
+    renderSpecial(state.special);
+    for (const t of TEAMS) {
+      const team = state[t];
+      const box = $(`lu-${t}`);
+      setCap(box, team.color);
+      setName(`lu-${t}-name`, team.name);
+      const ul = box.querySelector("ul");
+      ul.textContent = "";
+      const players = Object.keys(team.players || {})
+        .filter((n) => /^\d+$/.test(n))
+        .map(Number)
+        .sort((a, b) => a - b)
+        .filter((n) => team.players[n].active && team.players[n].name);
+      ul.style.setProperty("--fs", `${Math.min(5.2, (62 / Math.max(players.length, 1)) * 0.66).toFixed(2)}vh`);
+      for (const n of players) {
+        const li = document.createElement("li");
+        for (const [cls, text] of [["cap", `#${n}`], ["pn", team.players[n].name]]) {
+          const span = document.createElement("span");
+          span.className = cls;
+          span.textContent = text;
+          li.appendChild(span);
+        }
+        ul.appendChild(li);
+      }
+      if (!players.length) {
+        const li = document.createElement("li");
+        li.className = "none";
+        li.textContent = "No players entered yet";
+        ul.appendChild(li);
+      }
+    }
+  }
+
+  function renderPost(state) {
+    const s = summary(state);
+    for (const t of TEAMS) {
+      const d = s[t];
+      setCap($(`ps-${t}`), d.color);
+      setName(`ps-${t}-name`, d.name);
+      $(`ps-${t}-score`).textContent = d.score;
+
+      const box = $(`pl-${t}`);
+      setCap(box, d.color);
+      const ul = box.querySelector("ul");
+      ul.textContent = "";
+      const rows = d.players.length + (d.unassigned ? 1 : 0);
+      // Smaller type as the list grows, so every player stays on screen (up to all 14)
+      // In a split-screen half the lists are stacked and scroll slowly instead, so keep the type a readable size
+      ul.style.setProperty("--fs", embedded ? "3vh" : `${Math.max(1.6, Math.min(3.6, 23 / Math.max(rows, 1))).toFixed(2)}vh`);
+
+      if (!rows) {
+        const li = document.createElement("li");
+        li.className = "none";
+        li.textContent = "No goals or major fouls";
+        ul.appendChild(li);
+        continue;
+      }
+
+      const addRow = (cls, cap, name, goals, fouls) => {
+        const li = document.createElement("li");
+        if (cls) li.className = cls;
+        const cells = [["cap", cap], ["pn", name], ["g", goals], ["f", fouls]];
+        for (const [c, text] of cells) {
+          const span = document.createElement("span");
+          span.className = c;
+          if (text === 0 || text === "–") span.classList.add("zero");
+          span.textContent = text === 0 ? "–" : text;
+          li.appendChild(span);
+        }
+        ul.appendChild(li);
+      };
+      addRow("lh", "", "Player", "Goals", "Major fouls");
+      d.players.forEach((x) => addRow(x.fouls >= 3 ? "out" : "", `#${x.cap}`, x.name, x.goals, x.fouls));
+      if (d.unassigned) addRow("", "", "Number not recorded", d.unassigned, 0);
+    }
+  }
+
+  // Slow auto-scroll for summary lists that are taller than their box (split screen only):
+  // pause at the top, drift down, pause at the bottom, return to the top. The position survives re-draws.
+  const scrollPos = [{ y: 0, phase: "top", wait: 3 }, { y: 0, phase: "top", wait: 3 }];
+  const SCROLL_SPEED = 28; // pixels per second
+  let lastTick = 0;
+  function autoScroll(now) {
+    const dt = Math.min(0.2, (now - lastTick) / 1000 || 0);
+    lastTick = now;
+    if (document.body.classList.contains("post")) {
+      document.querySelectorAll(".plist.stats ul").forEach((ul, i) => {
+        const st = scrollPos[i];
+        const max = ul.scrollHeight - ul.clientHeight;
+        if (max <= 2) { st.y = 0; st.phase = "top"; st.wait = 3; ul.scrollTop = 0; return; }
+        if (st.phase === "down") {
+          st.y = Math.min(max, st.y + SCROLL_SPEED * dt);
+          if (st.y >= max) { st.phase = "bottom"; st.wait = 3; }
+        } else if (st.phase === "up") {
+          st.y = Math.max(0, st.y - 260 * dt);
+          if (st.y <= 0) { st.phase = "top"; st.wait = 3; }
+        } else {
+          st.wait -= dt;
+          if (st.wait <= 0) st.phase = st.phase === "top" ? "down" : "up";
+        }
+        ul.scrollTop = Math.min(st.y, max);
+      });
+    }
+    requestAnimationFrame(autoScroll);
+  }
+  if (embedded) requestAnimationFrame(autoScroll);
+
+  // Running clock: redrawn a few times a second from the server's start time, so it stays in step on every screen
+  let clockView = null;
+  function drawClock() {
+    const c = clockView?.clock;
+    const on = !!(c && clockView.settings?.clockEnabled);
+    document.body.classList.toggle("clockon", on);
+    if (!on) return;
+    const left = clockLeft(c);
+    $("clock").textContent = fmtClock(left);
+    $("clock").classList.toggle("zero", left <= 0);
+  }
+  setInterval(drawClock, 200);
+
+  function render(root, controllers) {
+    if (!embedded) {
+      showDual(root.dual);
+      if (root.dual) { last = null; return; } // the two halves draw everything, and play any sound
+    }
+    const state = gameView(root, GAME);
+    clockView = state;
+    drawClock();
+    const quiet = last && state.quiet !== last.quiet; // an edit or undo: change the numbers, but don't celebrate
+    for (const team of TEAMS) {
+      const t = state[team];
+      setName(`${team}-name`, t.name, 12); // header names have less room, so shrink sooner
+      setCap($(team), t.color);
+      $(`${team}-capname`).textContent = `${colorName(t.color)} caps`;
+      $(`${team}-score`).textContent = t.score;
+      const o = state[team === "home" ? "away" : "home"];
+      $(`${team}-opp`).textContent = `${o.name}  ${o.score}`;
+      // Celebrate only when a goal is added (not on undo, reset, or first load)
+      if (last && !quiet && t.score > last[team].score) {
+        const g = state.lastGoal;
+        const cap = g && g.team === team ? g.cap : null;
+        celebrate(team, t.color, cap, cap ? playerName(state, team, cap) : "", t.name, cap ? state.goals?.[team]?.[cap] : 0);
+      }
+      // Same for a major foul: only when one is added (not on undo, reset, or first load)
+      if (last && !quiet && foulTotal(state, team) > foulTotal(last, team)) {
+        const f = state.lastFoul;
+        if (f && f.team === team) showFoul(team, f.kind, f.cap, playerName(state, team, f.cap), state.fouls[team][f.cap]);
+      }
+    }
+    $("period").textContent = periodLabel(state.period);
+    document.body.classList.toggle("no-controller", controllers === 0);
+    document.body.classList.toggle("pre", state.mode === "pre");
+    const summaryScreen = state.mode === "post" || state.mode === "break";
+    document.body.classList.toggle("post", summaryScreen);
+    if (summaryScreen) {
+      $("post-title").textContent = state.mode === "break" ? `End of ${periodLabel(state.endedPeriod || 1)}` : "Full time";
+    }
+    if (state.mode === "pre") renderPre(state);
+    if (summaryScreen) renderPost(state);
+    last = state;
+  }
+
+  connect({
+    role: "display",
+    onState: render,
+    onStatus: (ok) => document.body.classList.toggle("offline", !ok),
+  });
+
+  // Show the controller address on the display until a controller connects
+  fetch("/api/info").then((r) => r.json()).then(({ urls }) => {
+    $("url").textContent = (urls[0] || location.origin) + "/controller.html";
+  });
+</script>
+</body>
+</html>
