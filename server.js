@@ -73,6 +73,7 @@ const blankGame = (home, away) => ({
   goals: { home: {}, away: {} }, // goals per cap number, e.g. goals.home["7"] = 2
   fouls: { home: {}, away: {} }, // major fouls (exclusions + penalties together) per cap number
   lastFoul: null, // { team, cap, kind: "X" | "P" } of the most recent major foul, for the display banner
+  cardMark: 0, // how many game-card events the scorer has already copied to paper
   events: [], // game card: every goal / exclusion / penalty in order, { p: period, t: clock ms left or null, team, cap, a: "G" | "E" | "P" }
   clock: blankClock(8), // running clock, counts down. Only shown when the running clock setting is on
 });
@@ -99,6 +100,7 @@ function normaliseGame(g) {
   g.fouls ??= { home: {}, away: {} };
   g.lastFoul ??= null;
   g.special = cleanSpecial(g.special);
+  g.cardMark = Number.isInteger(g.cardMark) ? g.cardMark : 0;
   g.events = Array.isArray(g.events) ? g.events.filter((e) => TEAMS.includes(e?.team) && ["G", "E", "P"].includes(e?.a)) : [];
   TEAMS.forEach((t, i) => {
     g[t].players = cleanPlayers(g[t].players);
@@ -187,7 +189,7 @@ const logEvent = (g, s, team, cap, a, timed = true) =>
   g.events.push({ p: g.period, t: timed && s.settings.clockEnabled ? Math.round(clockLeft(g.clock)) : null, team, cap, a });
 const unlogEvent = (g, team, cap, actions) => {
   const i = g.events.findLastIndex((e) => e.team === team && (e.cap ?? null) === (cap ?? null) && actions.includes(e.a));
-  if (i >= 0) g.events.splice(i, 1);
+  if (i >= 0) { g.events.splice(i, 1); if (i < g.cardMark) g.cardMark--; }
 };
 
 const gameIndex = (s, msg) => (s.dual && msg.game === 1 ? 1 : 0);
@@ -301,6 +303,9 @@ function reduce(s, msg) {
         next.rosters[g[t].name] = structuredClone(g[t].players);
       }
       return next;
+    case "cardmark":
+      g.cardMark = g.events.length;
+      return next;
     case "special":
       g.special = cleanSpecial(msg.special);
       return next;
@@ -338,6 +343,7 @@ function reduce(s, msg) {
       g.fouls = { home: {}, away: {} };
       g.lastFoul = null;
       g.events = [];
+      g.cardMark = 0;
       g.endedPeriod = null;
       g.mode = "live";
       g.clock = blankClock(next.settings.clockMinutes);
@@ -374,7 +380,7 @@ function describeUndo(undone, restored) {
 }
 
 // Setup-type changes aren't game events, so they don't take an Undo step
-const SETTINGS = ["name", "color", "setup", "mode", "dual", "settings", "clock", "special"];
+const SETTINGS = ["name", "color", "setup", "mode", "dual", "settings", "clock", "special", "cardmark"];
 
 // ---- HTTP + WebSocket ----
 const app = express();

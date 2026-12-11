@@ -113,3 +113,7 @@ data/sounds/         sounds.json plus your audio files
 ```
 
 If a file is missing from `data/`, the sample in `examples/` is used, so a fresh download runs straight away with made-up teams. To set up your own, copy the files from `examples/` into a new `data/` folder and edit them. Saved game cards (`gamecards/`) and the live state (`state.json`) are also git-ignored.
+
+## Scorecard (paper record, top half)
+
+The **Scorecard** button on the end-of-quarter and post-game controller screens (next to Game card) shows the top half of the WPSA paper scorecard for each team, built from the game card: per cap number, Foul 1, 2 and 3 (exclusions and penalties together, with quarter and clock time, or just the quarter if the clock is off) and goals by quarter with totals. Names are left out. A row marked – holds goals recorded without a cap number. Cells added since you last tapped **Mark as copied** are highlighted yellow, so you only copy what is new onto the paper card. Controller only; nothing shows on the scoreboard.
