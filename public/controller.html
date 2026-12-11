@@ -176,7 +176,8 @@
   #sc-body td.tot, #sc-body tr.tot td { font-weight: 800; background: var(--raise); }
   #sc-body td.new { background: #f5c518; color: #111; }
   #sc-body td.new i { color: #7a1f00; }
-  #sc-body td.g { font-weight: 700; }
+  #sc-body td.g { min-width: 46px; line-height: 0; }
+  #sc-body td.g svg { vertical-align: middle; }
   #post-card { margin: 0; }
   .post-edit { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; align-items: center; margin: 12px 0; }
   .post-edit .lbl { font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--warn); }
@@ -566,10 +567,31 @@
   $("sc-close").onclick = () => { scOpen = false; render(); };
   $("sc-mark").onclick = () => send({ type: "cardmark" });
   // Top half of the paper scorecard, built from the game card log: foul 1-3 (quarter + time) and goals by quarter per cap
+  // English tally marks: strokes in fives, the fifth drawn as a diagonal strike through the four
+  function tally(n) {
+    const NS = "http://www.w3.org/2000/svg", groups = Math.ceil(n / 5), stride = 24;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `-3 0 ${groups * stride} 20`);
+    svg.setAttribute("height", "20");
+    svg.setAttribute("width", String(groups * stride * 20 / 20));
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `${n} goal${n === 1 ? "" : "s"}`);
+    const line = (x1, y1, x2, y2) => {
+      const l = document.createElementNS(NS, "line");
+      for (const [k, v] of Object.entries({ x1, y1, x2, y2, stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round" })) l.setAttribute(k, v);
+      svg.appendChild(l);
+    };
+    for (let g = 0; g < groups; g++) {
+      const c = Math.min(5, n - g * 5), x0 = g * stride;
+      for (let k = 0; k < Math.min(c, 4); k++) line(x0 + k * 5, 2, x0 + k * 5, 18);
+      if (c === 5) line(x0 - 2, 16, x0 + 17, 4);
+    }
+    return svg;
+  }
   function renderScorecard(state) {
     const ev = state.events || [], mark = state.cardMark || 0;
     $("sc-title").textContent = "Scorecard" + gameTag();
-    $("sc-legend").textContent = "Yellow = new since you last tapped Mark as copied. Foul cells show quarter and clock time (E exclusion, P penalty). A dash in the Cap column means goals recorded with no cap number.";
+    $("sc-legend").textContent = "Goals are tally marks (a strike through four = five). Yellow = new since you last tapped Mark as copied. Foul cells show quarter and clock time (E exclusion, P penalty). A dash in the Cap column means goals recorded with no cap number.";
     const maxP = Math.max(4, ...ev.map((e) => e.p));
     const body = $("sc-body");
     body.textContent = "";
@@ -605,7 +627,9 @@
         for (let q = 1; q <= maxP; q++) {
           const g = goals.filter((e) => e.p === q);
           total += g.length; colTot[q] += g.length;
-          tr.appendChild(h("td", "g" + (g.some((e) => e.i >= mark) ? " new" : ""), g.length || ""));
+          const gc = h("td", "g" + (g.some((e) => e.i >= mark) ? " new" : ""));
+          if (g.length) gc.appendChild(tally(g.length));
+          tr.appendChild(gc);
         }
         tr.appendChild(h("td", "tot", total || ""));
         table.appendChild(tr);
